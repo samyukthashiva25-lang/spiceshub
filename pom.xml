@@ -12,7 +12,7 @@
 	<artifactId>spiceshub</artifactId>
 	<version>0.0.1-SNAPSHOT</version>
 	<name>spiceshub</name>
-	<description>Demo project for Spring Boot</description>
+	<description>Spices Hub REST API (vendors, products, cart, orders) backed by Firestore</description>
 	<url/>
 	<licenses>
 		<license/>
@@ -46,10 +46,15 @@
 			<scope>test</scope>
 		</dependency>
 		<dependency>
-        <groupId>com.google.firebase</groupId>
-        <artifactId>firebase-admin</artifactId>
-        <version>9.2.0</version>
-    </dependency>
+			<groupId>com.google.firebase</groupId>
+			<artifactId>firebase-admin</artifactId>
+			<version>9.2.0</version>
+		</dependency>
+		<!-- BCrypt password hashing only (no Spring Security filter chain) -->
+		<dependency>
+			<groupId>org.springframework.security</groupId>
+			<artifactId>spring-security-crypto</artifactId>
+		</dependency>
 	</dependencies>
 
 	<build>

@@ -2,113 +2,77 @@ package com.example.spiceshub.controller;
 
 import com.example.spiceshub.model.Login;
 import com.example.spiceshub.model.User;
-import com.example.spiceshub.service.FirebaseService;
-import org.springframework.beans.factory.annotation.Autowired;
+import com.example.spiceshub.security.Auth;
+import com.example.spiceshub.security.AuthPrincipal;
+import com.example.spiceshub.service.UserService;
+import com.example.spiceshub.web.ApiException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.concurrent.ExecutionException;
 
 @RestController
 @RequestMapping("/api/users")
-//@CrossOrigin(origins = "*")
 public class UserController {
 
-    @Autowired
-    private FirebaseService firebaseService;
+    private final UserService users;
 
+    public UserController(UserService users) {
+        this.users = users;
+    }
+
+    /** Public. Returns the profile plus "token". */
     @PostMapping("/login")
-    public ResponseEntity<?> login(@RequestBody Login loginRequest) {
-        try {
-            // 1. Fetch all users from the service
-            List<User> allUsers = firebaseService.getAllUsers();
-
-            // 2. Stream through users to find a matching phone number and password
-            Optional<User> matchedUser = allUsers.stream()
-                    .filter(user -> user.getPhonenumber() != null && 
-                                    user.getPhonenumber().equals(loginRequest.getPhonenumber()))
-                    .filter(user -> user.getPassword() != null && 
-                                    user.getPassword().equals(loginRequest.getPassword()))
-                    .findFirst();
-
-            // 3. Evaluate the result
-            if (matchedUser.isPresent()) {
-                return ResponseEntity.ok(matchedUser.get());
-            } else {
-                return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
-                        .body(Map.of("error", "Invalid phone number or password."));
-            }
-
-        } catch (IllegalArgumentException e) {
-            return ResponseEntity.status(HttpStatus.UNAUTHORIZED)
-                    .body(Map.of("error", e.getMessage()));
-        } catch (Exception e) {
-            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
-                    .body(Map.of("error", "An unexpected server processing error occurred."));
-        }
+    public Map<String, Object> login(@RequestBody Login login) throws ExecutionException, InterruptedException {
+        if (login == null) throw ApiException.badRequest("Missing credentials.");
+        return users.login(login.getPhonenumber(), login.getPassword());
     }
 
-    // POST: Register a new Shop Owner -> returns {"message": "..."}
+    /** Public self-registration; also used by admins to create vendors. */
     @PostMapping("/register")
-    public ResponseEntity<?> register(@RequestBody User user) throws ExecutionException, InterruptedException {
-        String result = firebaseService.registerUser(user);
-        return ResponseEntity.ok(Map.of("message", result));
+    public ResponseEntity<Map<String, String>> register(@RequestBody User user) throws ExecutionException, InterruptedException {
+        boolean admin = Auth.current().map(AuthPrincipal::isAdmin).orElse(false);
+        String uid = users.register(user, admin);
+        return ResponseEntity.status(HttpStatus.CREATED)
+                .body(Map.of("message", "Registration received. Your account is pending approval.", "uid", uid));
     }
 
-    // GET: Fetch shop details by UID -> returns User JSON object
     @GetMapping("/profile/{uid}")
-    public ResponseEntity<?> getProfile(@PathVariable String uid) throws ExecutionException, InterruptedException {
-        User user = firebaseService.getUserProfile(uid);
-        if (user == null) {
-            return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of("error", "User profile not found"));
-        }
-        return ResponseEntity.ok(user);
+    public Map<String, Object> getProfile(@PathVariable String uid) throws ExecutionException, InterruptedException {
+        Auth.requireSelfOrAdmin(uid);
+        return UserService.publicProfile(users.getUser(uid));
     }
 
-    // GET: Fetch all users -> returns JSON Array of Users
     @GetMapping("/all")
-    public ResponseEntity<List<User>> getAllUsers() throws ExecutionException, InterruptedException {
-        List<User> users = firebaseService.getAllUsers();
-        return ResponseEntity.ok(users);
+    public List<Map<String, Object>> getAllUsers() throws ExecutionException, InterruptedException {
+        Auth.requireAdmin();
+        return users.getAllUsers().stream().map(UserService::publicProfile).toList();
     }
 
-    // PUT: Update user details -> returns {"message": "..."}
+    /** Partial update. Vendors: own contact details only. Admins: also status and creditlimit. */
     @PutMapping("/update/{uid}")
-    public ResponseEntity<?> update(@PathVariable String uid, @RequestBody User user)
+    public Map<String, String> update(@PathVariable String uid, @RequestBody Map<String, Object> changes)
             throws ExecutionException, InterruptedException {
-        String result = firebaseService.updateUserDetails(uid, user);
-        return ResponseEntity.ok(Map.of("message", result));
+        AuthPrincipal caller = Auth.requireSelfOrAdmin(uid);
+        users.updateUser(uid, changes, caller.isAdmin());
+        return Map.of("message", "Profile updated.");
     }
 
-    // DELETE: Delete a user profile -> returns {"message": "..."}
     @DeleteMapping("/delete/{uid}")
-    public ResponseEntity<?> delete(@PathVariable String uid) throws ExecutionException, InterruptedException {
-        String result = firebaseService.deleteUser(uid);
-        return ResponseEntity.ok(Map.of("message", result));
+    public Map<String, String> delete(@PathVariable String uid) throws ExecutionException, InterruptedException {
+        AuthPrincipal caller = Auth.requireAdmin();
+        if (caller.uid().equals(uid)) throw ApiException.badRequest("You cannot delete your own account.");
+        users.deleteUser(uid);
+        return Map.of("message", "User deleted.");
     }
 
-    // GET: Gatekeeper status check using lowercase "status" variable -> returns structured JSON error/success objects
+    /** Returns {"status": "APPROVED" | "PENDING" | "REJECTED" | "INACTIVE"}. */
     @GetMapping("/check-status/{uid}")
-    public ResponseEntity<?> checkApprovalStatus(@PathVariable String uid)
-            throws ExecutionException, InterruptedException {
-        User user = firebaseService.getUserProfile(uid);
-
-        if (user == null) {
-            return ResponseEntity.status(HttpStatus.NOT_FOUND).body(Map.of("error", "User not found"));
-        }
-
-        // Checks the exact "status" string matching your model variable
-        if (user.getStatus() == null || !user.getStatus().equalsIgnoreCase("APPROVED")) {
-            return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of(
-                "status", user.getStatus() != null ? user.getStatus() : "UNKNOWN",
-                "error", "Account is pending admin confirmation status"
-            ));
-        }
-
-        return ResponseEntity.ok(user);
+    public Map<String, String> checkStatus(@PathVariable String uid) throws ExecutionException, InterruptedException {
+        Auth.requireSelfOrAdmin(uid);
+        return Map.of("status", users.getStatus(uid));
     }
 }

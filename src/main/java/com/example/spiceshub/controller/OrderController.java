@@ -1,129 +1,63 @@
 package com.example.spiceshub.controller;
 
-import com.example.spiceshub.model.Order;
-import com.example.spiceshub.service.FirebaseService;
-import org.springframework.http.HttpStatus;
-import org.springframework.http.ResponseEntity;
+import com.example.spiceshub.security.Auth;
+import com.example.spiceshub.service.OrderService;
 import org.springframework.web.bind.annotation.*;
 
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.HashMap;
-import java.util.stream.Collectors;
+import java.util.concurrent.ExecutionException;
 
 @RestController
 @RequestMapping("/api/orders")
 public class OrderController {
 
-    private final FirebaseService firebaseService;
+    private final OrderService orders;
 
-    public OrderController(FirebaseService firebaseService) {
-        this.firebaseService = firebaseService;
+    public OrderController(OrderService orders) {
+        this.orders = orders;
     }
 
     @GetMapping
-    public ResponseEntity<?> getAllOrders() {
-        try {
-            List<Order> orders = firebaseService.getAllOrders();
-            return ResponseEntity.ok(orders);
-        } catch (Exception e) {
-            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
-                    .body(Map.of("error", "Failed to retrieve order collection: " + e.getMessage()));
-        }
+    public List<Map<String, Object>> getAll() throws ExecutionException, InterruptedException {
+        Auth.requireAdmin();
+        return orders.getAll();
     }
 
+    /** A vendor's order history, shaped for the mobile app. */
     @GetMapping("/user/{uid}")
-    public ResponseEntity<?> getOrdersByUserId(@PathVariable String uid) {
-        try {
-            List<Order> allOrders = firebaseService.getAllOrders();
-            
-            List<Map<String, Object>> responseList = allOrders.stream()
-                    .filter(order -> order != null && uid.equals(order.getUserId()))
-                    .map(order -> {
-                        Map<String, Object> map = new HashMap<>();
-                        map.put("orderId", order.getOrderId());
-                        map.put("status", order.getStatus());
-                        map.put("amount", order.getTotalAmount());
-                        map.put("items", order.getItems());
-                        map.put("shippingAddress", order.getShippingAddress());
-                        map.put("paymentMethod", order.getPaymentMethod());
-                        
-                        // Robust Timestamp handling
-                        if (order.getTimestamp() != null) {
-                            Object ts = order.getTimestamp();
-                            if (ts instanceof com.google.cloud.Timestamp) {
-                                map.put("date", ( ts));
-                            } else {
-                                map.put("date", ts.toString());
-                            }
-                        } else {
-                            map.put("date", "N/A");
-                        }
-                        
-                        return map; // 💡 This return is required for the stream
-                    })
-                    .collect(Collectors.toList());
-                    
-            return ResponseEntity.ok(responseList);
-        } catch (Exception e) {
-            e.printStackTrace();
-            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
-                    .body(Map.of("error", "Data transformation failed: " + e.getMessage()));
-        }
+    public List<Map<String, Object>> getForUser(@PathVariable String uid) throws ExecutionException, InterruptedException {
+        Auth.requireSelfOrAdmin(uid);
+        return orders.getForUser(uid).stream().map(o -> {
+            Map<String, Object> m = new HashMap<>();
+            m.put("orderId", o.get("orderId"));
+            m.put("status", o.get("status"));
+            m.put("amount", o.get("totalAmount"));
+            m.put("subtotal", o.get("subtotal"));
+            m.put("taxAmount", o.get("taxAmount"));
+            m.put("items", o.get("items"));
+            m.put("shippingAddress", o.get("shippingAddress"));
+            m.put("paymentMethod", o.get("paymentMethod"));
+            m.put("date", o.get("timestamp") != null ? o.get("timestamp").toString() : "N/A");
+            return m;
+        }).toList();
     }
 
     @PatchMapping("/{orderId}/status")
-public ResponseEntity<?> updateOrderStatus(
-        @PathVariable String orderId,
-        @RequestParam String status) {
-
-    try {
-
-        firebaseService.updateOrderStatus(orderId, status);
-
-        return ResponseEntity.ok(
-                Map.of(
-                        "message", "Order status updated successfully",
-                        "orderId", orderId,
-                        "status", status
-                )
-        );
-
-    } catch (IllegalArgumentException e) {
-
-        return ResponseEntity.badRequest()
-                .body(Map.of("error", e.getMessage()));
-
-    } catch (Exception e) {
-
-        return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
-                .body(Map.of("error", e.getMessage()));
-
+    public Map<String, String> updateStatus(@PathVariable String orderId, @RequestParam String status)
+            throws ExecutionException, InterruptedException {
+        Auth.requireAdmin();
+        orders.updateStatus(orderId, status);
+        return Map.of("message", "Order status updated.", "orderId", orderId, "status", status.trim().toUpperCase());
     }
-}
 
+    /** Body: {shippingAddress, paymentMethod: "COD" | "CREDIT_LIMIT"}. */
     @PostMapping("/checkout/{uid}")
-    public ResponseEntity<?> placeOrder(@PathVariable String uid, @RequestBody Map<String, String> payload) {
-        try {
-            if (payload == null) {
-                return ResponseEntity.badRequest().body(Map.of("error", "Missing checkout request payload."));
-            }
-
-            String address = payload.getOrDefault("shippingAddress", "Store Pickup");
-            String paymentMethod = payload.get("paymentMethod");
-            
-            if (paymentMethod == null || paymentMethod.trim().isEmpty()) {
-                return ResponseEntity.badRequest().body(Map.of("error", "Payment method selection is required."));
-            }
-
-            Map<String, Object> completedOrder = firebaseService.checkoutAndPlaceOrder(uid, address, paymentMethod);
-            return ResponseEntity.ok(completedOrder);
-            
-        } catch (IllegalStateException | IllegalArgumentException e) {
-            return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
-        } catch (Exception e) {
-            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
-                    .body(Map.of("error", "Transaction settlement failed: " + e.getMessage()));
-        }
+    public Map<String, Object> checkout(@PathVariable String uid, @RequestBody Map<String, String> body)
+            throws ExecutionException, InterruptedException {
+        Auth.requireSelf(uid);
+        Map<String, String> b = body == null ? Map.of() : body;
+        return orders.checkout(uid, b.get("shippingAddress"), b.get("paymentMethod"));
     }
 }

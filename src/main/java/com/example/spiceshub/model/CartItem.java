@@ -1,7 +1,7 @@
 package com.example.spiceshub.model;
 
-import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.google.cloud.firestore.annotation.IgnoreExtraProperties;
 import lombok.AllArgsConstructor;
 import lombok.Data;
 import lombok.NoArgsConstructor;
@@ -9,27 +9,14 @@ import lombok.NoArgsConstructor;
 @Data
 @NoArgsConstructor
 @AllArgsConstructor
+@IgnoreExtraProperties
 @JsonIgnoreProperties(ignoreUnknown = true)
 public class CartItem {
-
-    @JsonProperty("productid")
-    private String productid;
-
-    @JsonProperty("productname")
+    private String productid;      // Product document ID
     private String productname;
-
-    @JsonProperty("selectedweight")
     private String selectedweight;
-
-    @JsonProperty("priceperunit")
-    private long priceperunit;
-
-    @JsonProperty("quantity")
+    private long priceperunit;     // Whole rupees, set by the server from the product variant
     private long quantity;
-    
-    @JsonProperty("imagepath")
     private String imagepath;
-
-    @JsonProperty("subtotal")
     private long subtotal;
 }

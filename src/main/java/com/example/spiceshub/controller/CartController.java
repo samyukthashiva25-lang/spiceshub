@@ -1,124 +1,71 @@
 package com.example.spiceshub.controller;
 
 import com.example.spiceshub.model.Cart;
-import com.example.spiceshub.model.CartItem;
-import com.example.spiceshub.service.FirebaseService;
-import org.springframework.http.HttpStatus;
-import org.springframework.http.ResponseEntity;
+import com.example.spiceshub.security.Auth;
+import com.example.spiceshub.service.CartService;
+import com.example.spiceshub.web.ApiException;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.Map;
+import java.util.concurrent.ExecutionException;
 
 @RestController
 @RequestMapping("/api/cart")
 public class CartController {
 
-    private final FirebaseService firebaseService;
+    private final CartService carts;
 
-    public CartController(FirebaseService firebaseService) {
-        this.firebaseService = firebaseService;
+    public CartController(CartService carts) {
+        this.carts = carts;
     }
 
-    /**
-     * GET /api/cart/{uid}
-     */
     @GetMapping("/{uid}")
-    public ResponseEntity<?> getCart(@PathVariable String uid) {
-        try {
-            Cart cart = firebaseService.getOrCreateCart(uid);
-            return ResponseEntity.ok(cart);
-        } catch (Exception e) {
-            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
-                    .body(Map.of("error", "Failed to retrieve vendor cart instance: " + e.getMessage()));
-        }
+    public Cart get(@PathVariable String uid) throws ExecutionException, InterruptedException {
+        Auth.requireSelfOrAdmin(uid);
+        return carts.getCart(uid);
     }
 
-    /**
-     * POST /api/cart/{uid}/add
-     */
+    /** Body: {productId, selectedWeight, quantity}. Any client-sent price is ignored. */
     @PostMapping("/{uid}/add")
-    public ResponseEntity<?> addItem(@PathVariable String uid, @RequestBody Map<String, Object> payload) {
-        try {
-            if (payload == null) {
-                return ResponseEntity.badRequest().body(Map.of("error", "Empty request payload."));
-            }
-
-            // Case-Insensitive Extraction Strategy
-            String productId = payload.containsKey("productId") ? (String) payload.get("productId") : (String) payload.get("productid");
-            String productName = payload.containsKey("productName") ? (String) payload.get("productName") : (String) payload.get("productname");
-            String selectedWeight = payload.containsKey("selectedWeight") ? (String) payload.get("selectedWeight") : (String) payload.get("selectedweight");
-            String imagePath = payload.containsKey("imagePath") ? (String) payload.get("imagePath") : (String) payload.get("imagepath");
-            
-            Object rawPrice = payload.containsKey("pricePerUnit") ? payload.get("pricePerUnit") : payload.get("priceperunit");
-            // ✅ FIX: Extract as a Number and convert to longValue() to match your model structure
-            long pricePerUnit = (rawPrice instanceof Number) ? ((Number) rawPrice).longValue() : 0L;
-
-            Object rawQty = payload.get("quantity");
-            long quantity = (rawQty instanceof Number) ? ((Number) rawQty).longValue() : 1L;
-
-            if (productId == null || productId.trim().isEmpty()) {
-                return ResponseEntity.badRequest().body(Map.of("error", "Malformed payload: Missing valid product identifier."));
-            }
-
-            // Initialize and assemble CartItem cleanly
-            CartItem item = new CartItem();
-            item.setProductid(productId); 
-            item.setProductname(productName);
-            item.setSelectedweight(selectedWeight);
-            item.setImagepath(imagePath);
-            item.setPriceperunit(pricePerUnit); // ✅ Now this matches perfect! (long to long)
-            item.setQuantity((int) quantity);
-
-            Cart updatedCart = firebaseService.addItemToCart(uid, item);
-            return ResponseEntity.ok(updatedCart);
-        } catch (Exception e) {
-            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
-                    .body(Map.of("error", "Failed to append item to vendor cart: " + e.getMessage()));
-        }
+    public Cart add(@PathVariable String uid, @RequestBody Map<String, Object> body)
+            throws ExecutionException, InterruptedException {
+        Auth.requireSelf(uid);
+        return carts.addItem(uid, field(body, "productId"), field(body, "selectedWeight"), quantity(body, 1));
     }
 
-    /**
-     * PUT /api/cart/{uid}/update
-     */
+    /** Body: {productId, selectedWeight, quantity}. Quantity 0 removes the line. */
     @PutMapping("/{uid}/update")
-    public ResponseEntity<?> updateQuantity(
-            @PathVariable String uid,
-            @RequestBody Map<String, Object> payload) {
-        try {
-            if (payload == null) {
-                return ResponseEntity.badRequest().body(Map.of("error", "Missing required payload update fields."));
-            }
-
-            // Case-Insensitive Extraction Strategy
-            String productId = payload.containsKey("productId") ? (String) payload.get("productId") : (String) payload.get("productid");
-            String selectedWeight = payload.containsKey("selectedWeight") ? (String) payload.get("selectedWeight") : (String) payload.get("selectedweight");
-            
-            Object rawQuantity = payload.get("quantity");
-            if (productId == null || rawQuantity == null) {
-                return ResponseEntity.badRequest().body(Map.of("error", "Missing required parameters: productid or quantity."));
-            }
-            
-            long quantity = (rawQuantity instanceof Number) ? ((Number) rawQuantity).longValue() : Long.parseLong(rawQuantity.toString());
-
-            Cart updatedCart = firebaseService.updateCartItemQuantity(uid, productId, selectedWeight, quantity);
-            return ResponseEntity.ok(updatedCart);
-        } catch (Exception e) {
-            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
-                    .body(Map.of("error", "Failed to alter target item properties count: " + e.getMessage()));
-        }
+    public Cart update(@PathVariable String uid, @RequestBody Map<String, Object> body)
+            throws ExecutionException, InterruptedException {
+        Auth.requireSelf(uid);
+        if (body == null || body.get("quantity") == null) throw ApiException.badRequest("Missing quantity.");
+        return carts.setQuantity(uid, field(body, "productId"), field(body, "selectedWeight"), quantity(body, 0));
     }
 
-    /**
-     * DELETE /api/cart/{uid}/clear
-     */
     @DeleteMapping("/{uid}/clear")
-    public ResponseEntity<?> clearCart(@PathVariable String uid) {
+    public Cart clear(@PathVariable String uid) throws ExecutionException, InterruptedException {
+        Auth.requireSelf(uid);
+        return carts.clear(uid);
+    }
+
+    /** Accepts camelCase or all-lowercase keys (older app builds send lowercase). */
+    private static String field(Map<String, Object> body, String camelKey) {
+        if (body == null) return null;
+        Object v = body.containsKey(camelKey) ? body.get(camelKey) : body.get(camelKey.toLowerCase());
+        return v == null ? null : v.toString().trim();
+    }
+
+    private static long quantity(Map<String, Object> body, long fallback) {
+        Object raw = body == null ? null : body.get("quantity");
+        if (raw == null) return fallback;
+        if (raw instanceof Number n) {
+            if (n.doubleValue() != Math.floor(n.doubleValue())) throw ApiException.badRequest("Quantity must be a whole number.");
+            return n.longValue();
+        }
         try {
-            Cart emptyCart = firebaseService.clearCart(uid);
-            return ResponseEntity.ok(emptyCart);
-        } catch (Exception e) {
-            return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
-                    .body(Map.of("error", "Failed to purge tracking list elements layout: " + e.getMessage()));
+            return Long.parseLong(raw.toString().trim());
+        } catch (NumberFormatException e) {
+            throw ApiException.badRequest("Quantity must be a whole number.");
         }
     }
 }

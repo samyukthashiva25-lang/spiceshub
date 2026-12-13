@@ -32,6 +32,11 @@ build/
 ### VS Code ###
 .vscode/
 
-# .gitignore
+### Secrets — never commit ###
 serviceAccountKey.json
-src/main/resources/serviceAccountKey.json
+*-firebase-adminsdk-*.json
+.env
+.env.*
+
+### OS ###
+.DS_Store

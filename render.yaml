@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: spiceshub-api
+    runtime: docker
+    plan: free
+    branch: main
+    healthCheckPath: /api/products/all
+    envVars:
+      # Paste the full contents of the Firebase service-account JSON in the Render dashboard.
+      - key: FIREBASE_CONFIG_JSON
+        sync: false
+      - key: AUTH_TOKEN_SECRET
+        generateValue: true
+      - key: CORS_ALLOWED_ORIGINS
+        value: https://spiceshub-d8f87.web.app,https://spiceshub-d8f87.firebaseapp.com,https://spiceshub-admin.web.app,https://spicehubadmin.netlify.app,http://localhost:[*]

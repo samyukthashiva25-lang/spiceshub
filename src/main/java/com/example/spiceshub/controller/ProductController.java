@@ -1,8 +1,10 @@
 package com.example.spiceshub.controller;
 
 import com.example.spiceshub.model.Product;
-import com.example.spiceshub.service.FirebaseService;
-import org.springframework.beans.factory.annotation.Autowired;
+import com.example.spiceshub.security.Auth;
+import com.example.spiceshub.security.AuthPrincipal;
+import com.example.spiceshub.service.ProductService;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
@@ -12,40 +14,39 @@ import java.util.concurrent.ExecutionException;
 
 @RestController
 @RequestMapping("/api/products")
-//@CrossOrigin(origins = "*") // Allows Angular dashboard and Flutter mobile app to communicate smoothly
 public class ProductController {
 
-    @Autowired
-    private FirebaseService firebaseService;
+    private final ProductService products;
 
-    // POST: Add a new product -> returns {"id": "..."}
-    @PostMapping("/add")
-    public ResponseEntity<?> addProduct(@RequestBody Product product) throws ExecutionException, InterruptedException {
-        String productId = firebaseService.saveSpice(product);
-        return ResponseEntity.ok(Map.of("id", productId));
+    public ProductController(ProductService products) {
+        this.products = products;
     }
 
-    // GET: Fetch all products -> returns JSON Array of Products
+    /** Public. Unpublished products are only returned to admins. */
     @GetMapping("/all")
-    public ResponseEntity<List<Product>> getAllProducts() throws ExecutionException, InterruptedException {
-        List<Product> products = firebaseService.getAllSpices();
-        return ResponseEntity.ok(products);
+    public List<Product> getAll() throws ExecutionException, InterruptedException {
+        boolean admin = Auth.current().map(AuthPrincipal::isAdmin).orElse(false);
+        return products.getAll(admin);
     }
 
-    // PUT: Update an existing product by document ID -> returns {"message": "...", "updatedTime": "..."}
+    @PostMapping("/add")
+    public ResponseEntity<Map<String, String>> add(@RequestBody Product product) throws ExecutionException, InterruptedException {
+        Auth.requireAdmin();
+        return ResponseEntity.status(HttpStatus.CREATED).body(Map.of("id", products.create(product)));
+    }
+
     @PutMapping("/update/{id}")
-    public ResponseEntity<?> updateProduct(@PathVariable String id, @RequestBody Product product) throws ExecutionException, InterruptedException {
-        String updatedTime = firebaseService.updateSpice(id, product);
-        return ResponseEntity.ok(Map.of(
-            "message", "Product updated successfully",
-            "updatedTime", updatedTime
-        ));
+    public Map<String, String> update(@PathVariable String id, @RequestBody Product product)
+            throws ExecutionException, InterruptedException {
+        Auth.requireAdmin();
+        String updatedTime = products.update(id, product);
+        return Map.of("message", "Product updated.", "updatedTime", updatedTime);
     }
 
-    // DELETE: Permanently remove a product -> returns {"message": "..."}
     @DeleteMapping("/delete/{id}")
-    public ResponseEntity<?> deleteProduct(@PathVariable String id) throws ExecutionException, InterruptedException {
-        String result = firebaseService.deleteSpice(id);
-        return ResponseEntity.ok(Map.of("message", result));
+    public Map<String, String> delete(@PathVariable String id) throws ExecutionException, InterruptedException {
+        Auth.requireAdmin();
+        products.delete(id);
+        return Map.of("message", "Product deleted.");
     }
 }
