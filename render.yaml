@@ -4,7 +4,7 @@ services:
     runtime: docker
     plan: free
     branch: main
-    healthCheckPath: /api/products/all
+    healthCheckPath: /health
     envVars:
       # Paste the full contents of the Firebase service-account JSON in the Render dashboard.
       - key: FIREBASE_CONFIG_JSON
